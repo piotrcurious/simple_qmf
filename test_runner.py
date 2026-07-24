@@ -13,7 +13,9 @@ files = [
     "overoptimized_8bit_qmf.ino",
     "polyphase_qmf_optimized.ino",
     "db6_qmf_fixed.ino",
-    "db8_qmf_fixed.ino"
+    "db8_qmf_fixed.ino",
+    "poly_transform/gegenbauer.ino",
+    "poly_transform/gegenbauer_optimized.ino"
 ]
 
 def test_file(ino_file):
@@ -29,7 +31,7 @@ def test_file(ino_file):
         subprocess.check_call([
             "g++", "-o", "test_bin",
             cpp_file, "test_framework/Arduino.cpp", "test_framework/main.cpp",
-            "-I.", "-I./test_framework", "-Wno-narrowing", "-fpermissive"
+            "-I.", "-I./test_framework", "-I./poly_transform", "-Wno-narrowing", "-fpermissive"
         ])
     except subprocess.CalledProcessError:
         print(f"Compilation failed for {ino_file}")
@@ -80,7 +82,7 @@ def test_file(ino_file):
             perf_match = re.search(r"AVG_CYCLES_PER_(?:SAMPLE|LOOP): (\d+)", stderr)
             avg_cycles = int(perf_match.group(1)) if perf_match else 0
 
-        plot_name = f"{ino_file.replace('.ino', '')}_{cfg['type']}"
+        plot_name = f"{ino_file.replace('.ino', '').replace('/', '_')}_{cfg['type']}"
         try:
             # fs matches sampling rate for analysis
             analysis_out = subprocess.check_output([

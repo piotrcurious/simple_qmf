@@ -38,10 +38,28 @@ def analyze_output(filename, input_filename, plot_prefix=None, fs=2000):
         orig_c = orig_s - 128
 
     # DB4 synthesis/analysis coefficients for theoretical comparison
-    if "db6" in plot_prefix:
+    if plot_prefix and ("gegenbauer" in plot_prefix or "geg" in plot_prefix):
+        import os
+        import re
+        h_theory = None
+        g_theory = None
+        header_path = "poly_transform/gegenbauer_coeffs.h"
+        if os.path.exists(header_path):
+            with open(header_path, "r") as f:
+                content = f.read()
+            h_match = re.search(r"const float h_geg_float\[GEG_N\] = \{([^}]+)\};", content)
+            g_match = re.search(r"const float g_geg_float\[GEG_N\] = \{([^}]+)\};", content)
+            if h_match and g_match:
+                h_theory = np.array([float(x.strip().replace('f', '')) for x in h_match.group(1).split(",")])
+                g_theory = np.array([float(x.strip().replace('f', '')) for x in g_match.group(1).split(",")])
+        if h_theory is None:
+            # Fallback
+            h_theory = np.array([0.48296291, 0.83651630, 0.22414387, -0.12940952])
+            g_theory = np.array([-0.12940952, -0.22414387, 0.83651630, -0.48296291])
+    elif plot_prefix and "db6" in plot_prefix:
         h_theory = np.array([0.33267055, 0.80689151, 0.45987750, -0.13501102, -0.08544127, 0.03522629])
         g_theory = np.array([0.03522629, 0.08544127, -0.13501102, -0.45987750, 0.80689151, -0.33267055])
-    elif "db8" in plot_prefix:
+    elif plot_prefix and "db8" in plot_prefix:
         h_theory = np.array([0.23037781, 0.71484657, 0.63088076, -0.02798376, -0.18703481, 0.03084138, 0.03288301, -0.01059740])
         g_theory = np.array([-0.01059740, -0.03288301, 0.03084138, 0.18703481, -0.02798376, -0.63088076, 0.71484657, -0.23037781])
     else:
@@ -49,8 +67,13 @@ def analyze_output(filename, input_filename, plot_prefix=None, fs=2000):
         g_theory = np.array([-0.12940952, -0.22414387, 0.83651630, -0.48296291])
 
     # Reconstruction
-    recon_lp = np.convolve(lp_c, h_theory[::-1], mode='same')
-    recon_hp = np.convolve(hp_c, g_theory[::-1], mode='same')
+    if plot_prefix and ("gegenbauer" in plot_prefix or "geg" in plot_prefix):
+        # Symmetric FIR filter QMF synthesis filters: f0 = h0, f1 = h1.
+        recon_lp = np.convolve(lp_c, h_theory, mode='same')
+        recon_hp = np.convolve(hp_c, g_theory, mode='same')
+    else:
+        recon_lp = np.convolve(lp_c, h_theory[::-1], mode='same')
+        recon_hp = np.convolve(hp_c, g_theory[::-1], mode='same')
     recon_qmf = (recon_lp + recon_hp)
     recon_sum = (lp_c + hp_c)
 

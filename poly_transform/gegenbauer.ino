@@ -1,12 +1,13 @@
 #include <Arduino.h>
 #include <math.h>
+#include <string.h>
 
 // =========================
 // User-tunable parameters
 // =========================
-static constexpr int   SAMPLE_RATE_HZ  = 48000;
+static constexpr int   SAMPLE_RATE_HZ  = 2000;
 static constexpr int   FILTER_LEN      = 63;     // odd length recommended
-static constexpr float LOWPASS_CUTOFF  = 0.18f;  // normalized to Nyquist=0.5
+static constexpr float LOWPASS_CUTOFF  = 0.25f;  // crossover at fs/4
 static constexpr float GEGEN_LAMBDA    = 1.25f;  // Gegenbauer shape parameter
 
 // Basis degrees used for the fitted window: 0,2,4,6
@@ -22,8 +23,8 @@ static float g_h1[FILTER_LEN];
 static float g_delay[FILTER_LEN];
 
 static int   g_wr = 0;
-static bool  g_phase = false;   // decimate by 2
 static float g_t = 0.0f;
+static uint32_t last_micros = 0;
 
 // ============================================================
 // Basic math helpers
@@ -231,113 +232,60 @@ static void designQMF(const float h0[FILTER_LEN], float h1[FILTER_LEN]) {
 }
 
 // ============================================================
-// Push one sample, perform analysis every 2 samples.
-// Returns true when low/high outputs are ready.
+// Push one sample, perform analysis on every sample.
 // ============================================================
-static bool qmfProcessSample(float x, float &low, float &high) {
+static void qmfProcessSample(float x, float &low, float &high) {
   g_delay[g_wr] = x;
   g_wr = (g_wr + 1) % FILTER_LEN;
-
-  g_phase = !g_phase;
-  if (!g_phase) {
-    return false; // decimate by 2
-  }
 
   float y0 = 0.0f;
   float y1 = 0.0f;
 
   int idx = g_wr;
   for (int i = 0; i < FILTER_LEN; ++i) {
-    idx = (idx - 1 + FILTER_LEN) % FILTER_LEN;
     float s = g_delay[idx];
     y0 += g_h0[i] * s;
     y1 += g_h1[i] * s;
+    idx = (idx + 1) % FILTER_LEN;
   }
 
   low = y0;
   high = y1;
-  return true;
-}
-
-// ============================================================
-// Demo signal: two tones, one below cutoff, one above
-// Replace with your ADC / I2S input later.
-// ============================================================
-static float demoSignal() {
-  const float f1 = 800.0f;   // should mostly appear in low band
-  const float f2 = 7200.0f;  // should mostly appear in high band
-
-  float x = 0.75f * sinf(2.0f * PI_F * f1 * g_t)
-          + 0.35f * sinf(2.0f * PI_F * f2 * g_t);
-
-  g_t += 1.0f / (float)SAMPLE_RATE_HZ;
-  if (g_t >= 1.0f) g_t -= 1.0f;
-  return x;
 }
 
 // ============================================================
 // Setup
 // ============================================================
 void setup() {
-  Serial.begin(115200);
-  delay(1000);
+  pinMode(9, OUTPUT);
+  pinMode(10, OUTPUT);
+  analogReadResolution(8);
 
   memset(g_delay, 0, sizeof(g_delay));
 
   designGegenbauerWindow(g_windowCoeff);
   designLowpass(LOWPASS_CUTOFF, g_h0);
   designQMF(g_h0, g_h1);
-
-  Serial.println();
-  Serial.println("Gegenbauer-shaped QMF demo");
-  Serial.println("Lowpass coefficients:");
-  for (int i = 0; i < FILTER_LEN; ++i) {
-    Serial.printf("%d: %.8f\n", i, g_h0[i]);
-  }
-
-  Serial.println("Highpass coefficients:");
-  for (int i = 0; i < FILTER_LEN; ++i) {
-    Serial.printf("%d: %.8f\n", i, g_h1[i]);
-  }
-
-  Serial.println("Running demo signal...");
 }
 
 // ============================================================
-// Loop: generate signal, split into low/high subbands,
-// and print band energies once per second.
+// Loop
 // ============================================================
 void loop() {
-  static uint32_t lastReportMs = 0;
-  static double lowEnergy = 0.0;
-  static double highEnergy = 0.0;
-  static uint32_t outCount = 0;
+  uint32_t now = micros();
+  if (now - last_micros < 1000000 / SAMPLE_RATE_HZ) return;
+  last_micros = now;
 
-  float x = demoSignal();
+  float x = (float)analogRead(A1) - 128.0f;
 
   float low, high;
-  if (qmfProcessSample(x, low, high)) {
-    lowEnergy += (double)low * (double)low;
-    highEnergy += (double)high * (double)high;
-    outCount++;
-  }
+  qmfProcessSample(x, low, high);
 
-  uint32_t now = millis();
-  if (now - lastReportMs >= 1000) {
-    lastReportMs = now;
+  // Since DC gain is normalized to 1, the output low/high is roughly +/- 128.
+  // Translate to 0..255
+  int out_lp = constrain((int)(low + 128.5f), 0, 255);
+  int out_hp = constrain((int)(high + 128.5f), 0, 255);
 
-    if (outCount > 0) {
-      double lowRms = sqrt(lowEnergy / (double)outCount);
-      double highRms = sqrt(highEnergy / (double)outCount);
-
-      Serial.printf("Low RMS:  %.6f | High RMS: %.6f | out=%lu\n",
-                    lowRms, highRms, (unsigned long)outCount);
-    } else {
-      Serial.println("No output yet.");
-    }
-
-    lowEnergy = 0.0;
-    highEnergy = 0.0;
-    outCount = 0;
-  }
+  analogWrite(9, out_lp);
+  analogWrite(10, out_hp);
 }

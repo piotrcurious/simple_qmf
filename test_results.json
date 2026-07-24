@@ -10,7 +10,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 39.24
+        "snr": 39.42
       },
       {
         "type": "impulse",
@@ -35,7 +35,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 39.49
+        "snr": 39.66
       },
       {
         "type": "impulse",
@@ -60,7 +60,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 39.65
+        "snr": 40.35
       },
       {
         "type": "impulse",
@@ -85,7 +85,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 40.07
+        "snr": 40.18
       },
       {
         "type": "impulse",
@@ -110,7 +110,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 40.71
+        "snr": 40.47
       },
       {
         "type": "impulse",
@@ -135,7 +135,7 @@
       {
         "type": "noise",
         "cycles": 145,
-        "snr": 39.28
+        "snr": 38.82
       },
       {
         "type": "impulse",
@@ -160,7 +160,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 40.63
+        "snr": 38.28
       },
       {
         "type": "impulse",
@@ -185,7 +185,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 37.01
+        "snr": 39.13
       },
       {
         "type": "impulse",
@@ -210,7 +210,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 40.64
+        "snr": 40.45
       },
       {
         "type": "impulse",
@@ -235,7 +235,7 @@
       {
         "type": "noise",
         "cycles": 144,
-        "snr": 30.26
+        "snr": 37.1
       },
       {
         "type": "impulse",
@@ -246,6 +246,56 @@
         "type": "multitone",
         "cycles": 144,
         "snr": 36.62
+      }
+    ]
+  },
+  {
+    "file": "poly_transform/gegenbauer.ino",
+    "tests": [
+      {
+        "type": "sweep",
+        "cycles": 144,
+        "snr": 19.69
+      },
+      {
+        "type": "noise",
+        "cycles": 144,
+        "snr": 20.14
+      },
+      {
+        "type": "impulse",
+        "cycles": 144,
+        "snr": 20.14
+      },
+      {
+        "type": "multitone",
+        "cycles": 144,
+        "snr": 36.94
+      }
+    ]
+  },
+  {
+    "file": "poly_transform/gegenbauer_optimized.ino",
+    "tests": [
+      {
+        "type": "sweep",
+        "cycles": 144,
+        "snr": 19.69
+      },
+      {
+        "type": "noise",
+        "cycles": 144,
+        "snr": 20.46
+      },
+      {
+        "type": "impulse",
+        "cycles": 144,
+        "snr": 20.16
+      },
+      {
+        "type": "multitone",
+        "cycles": 144,
+        "snr": 36.94
       }
     ]
   }
