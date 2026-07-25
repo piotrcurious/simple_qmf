@@ -2,6 +2,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import argparse
 import os
+import warnings
 
 # ==============================================================================
 # Helper functions
@@ -10,15 +11,15 @@ import os
 def gegenbauer_c(n, lmb, x):
     """
     Evaluate Gegenbauer polynomial C_n^lambda(x) at x using recurrence.
-    Vectorized for x using numpy arrays.
+    Dtype-safe and vectorized for numpy arrays.
     """
-    x = np.asarray(x)
+    x = np.asarray(x, dtype=float)
     if n == 0:
-        return np.ones_like(x)
+        return np.ones_like(x, dtype=float)
     if n == 1:
         return 2.0 * lmb * x
 
-    c_nm2 = np.ones_like(x)
+    c_nm2 = np.ones_like(x, dtype=float)
     c_nm1 = 2.0 * lmb * x
 
     for k in range(2, n + 1):
@@ -26,6 +27,19 @@ def gegenbauer_c(n, lmb, x):
         c_nm2 = c_nm1
         c_nm1 = c_n
     return c_nm1
+
+def eval_gegenbauer_window(coeff, lmb, x):
+    """
+    Evaluate fitted Gegenbauer window at x in [-1, 1].
+    Smooth and exact polynomial evaluation without hard clipping.
+    Dtype-safe.
+    """
+    x = np.asarray(x, dtype=float)
+    w = np.zeros_like(x, dtype=float)
+    for k, c in enumerate(coeff):
+        degree = 2 * k
+        w += c * gegenbauer_c(degree, lmb, x)
+    return w
 
 def fit_gegenbauer_window(basis_count, lmb, fit_samples=100, target_type='hann'):
     """
@@ -46,7 +60,7 @@ def fit_gegenbauer_window(basis_count, lmb, fit_samples=100, target_type='hann')
         target = 0.5 * (1.0 + np.cos(np.pi * u))  # Fallback
 
     # 3. Construct Design Matrix A
-    A = np.zeros((fit_samples, basis_count))
+    A = np.zeros((fit_samples, basis_count), dtype=float)
     for k in range(basis_count):
         degree = 2 * k
         A[:, k] = gegenbauer_c(degree, lmb, u)
@@ -69,32 +83,30 @@ def fit_gegenbauer_window(basis_count, lmb, fit_samples=100, target_type='hann')
         degree = 2 * k
         w0 += coeff[k] * gegenbauer_c(degree, lmb, 0.0)
 
+    if np.abs(w0) < 1e-4:
+        warnings.warn(f"Fitting may be unstable: w(0) is close to zero ({w0:.6f}). Try adjusting lambda_param or basis_count.")
+
     if np.abs(w0) < 1e-12:
         w0 = 1.0
     coeff /= w0
+
+    # Fitting Quality Check
+    fitted_win = eval_gegenbauer_window(coeff, lmb, u)
+    mse = np.mean((target - fitted_win)**2)
+    if mse > 1e-3:
+        warnings.warn(f"Poor window fit detected (MSE: {mse:.6f}). The selected basis_count ({basis_count}) may be underfitting. Consider increasing N or basis_count.")
 
     # Return u sorted for clean plotting
     sort_idx = np.argsort(u)
     return coeff, u[sort_idx], target[sort_idx]
 
-def eval_gegenbauer_window(coeff, lmb, x):
+def design_approx_qmf_filters(N, cutoff, lmb, coeff):
     """
-    Evaluate fitted Gegenbauer window at x in [-1, 1].
-    Smooth and exact polynomial evaluation without hard clipping.
-    """
-    x = np.asarray(x)
-    w = np.zeros_like(x)
-    for k, c in enumerate(coeff):
-        degree = 2 * k
-        w += c * gegenbauer_c(degree, lmb, x)
-    return w
-
-def design_gegenbauer_filters(N, cutoff, lmb, coeff):
-    """
-    Design Lowpass (h0) and Highpass (h1) QMF filters using the fitted window.
+    Design Lowpass (h0) and Highpass (h1) approximate QMF filters using the fitted window.
+    Note: These are windowed-sinc approximate complementary pairs.
     """
     mid = (N - 1) / 2.0
-    h0 = np.zeros(N)
+    h0 = np.zeros(N, dtype=float)
 
     for n in range(N):
         m = n - mid
@@ -113,8 +125,8 @@ def design_gegenbauer_filters(N, cutoff, lmb, coeff):
         sum_h0 = 1.0
     h0 /= sum_h0
 
-    # Complementary mirror highpass: h1[n] = (-1)^n * h0[n] (or h0[N-1-n] as h0 is symmetric)
-    h1 = np.zeros(N)
+    # Complementary mirror highpass: h1[n] = (-1)^n * h0[n]
+    h1 = np.zeros(N, dtype=float)
     for n in range(N):
         sign = -1.0 if (n % 2 != 0) else 1.0
         h1[n] = sign * h0[n]
@@ -132,6 +144,7 @@ def main():
     parser.add_argument("--lambda_param", type=float, default=1.25, help="Gegenbauer shape parameter (lambda > -0.5)")
     parser.add_argument("--basis_count", type=int, default=None, help="Number of even Gegenbauer basis terms (default scaled based on N)")
     parser.add_argument("--target", type=str, default="hann", choices=["hann", "hamming", "blackman"], help="Target window shape")
+    parser.add_argument("--sampling_rate", type=int, default=2000, help="Sampling rate in Hz (default: 2000)")
     parser.add_argument("--output_header", type=str, default="gegenbauer_coeffs.h", help="Path to generate the Arduino include header file")
     parser.add_argument("--output_plot", type=str, default="gegenbauer_response.png", help="Path to generate response visualization plot")
 
@@ -150,11 +163,12 @@ def main():
     win_coeffs, u, target_win = fit_gegenbauer_window(args.basis_count, args.lambda_param, target_type=args.target)
 
     # 2. Design Filters
-    h0, h1 = design_gegenbauer_filters(args.N, args.cutoff, args.lambda_param, win_coeffs)
+    h0, h1 = design_approx_qmf_filters(args.N, args.cutoff, args.lambda_param, win_coeffs)
 
-    # 3. Scale for Fixed-Point (16-bit) with safe clipping to prevent int16 overflows
-    h0_fixed = np.clip(np.round(h0 * 32768.0), -32768, 32767).astype(int)
-    h1_fixed = np.clip(np.round(h1 * 32768.0), -32768, 32767).astype(int)
+    # 3. Scale for Fixed-Point Q15-style conversion (32767.0 base) with saturating cast
+    scale = 32767.0
+    h0_fixed = np.clip(np.round(h0 * scale), -32768, 32767).astype(np.int16)
+    h1_fixed = np.clip(np.round(h1 * scale), -32768, 32767).astype(np.int16)
 
     # 4. Generate C++ / Arduino Header with modern constexpr
     header_content = f"""// Auto-generated Gegenbauer QMF Coefficients Header
@@ -165,6 +179,7 @@ def main():
 //   Gegenbauer Lambda: {args.lambda_param}
 //   Basis Count: {args.basis_count}
 //   Target Window Type: {args.target}
+//   Sampling Rate (Hz): {args.sampling_rate}
 
 #ifndef GEGENBAUER_COEFFS_H
 #define GEGENBAUER_COEFFS_H
@@ -173,7 +188,7 @@ def main():
 
 // Modern self-describing metadata constexpr declarations
 constexpr int GEG_N = {args.N};
-constexpr int GEG_SAMPLING_RATE = 2000;
+constexpr int GEG_SAMPLING_RATE = {args.sampling_rate};
 constexpr float GEG_CUTOFF = {args.cutoff}f;
 constexpr float GEG_LAMBDA = {args.lambda_param}f;
 constexpr int GEG_BASIS_COUNT = {args.basis_count};
@@ -187,7 +202,7 @@ const float g_geg_float[GEG_N] = {{
     {", ".join(f"{val:.8f}f" for val in h1)}
 }};
 
-// 16-bit fixed point coefficients (scaled by 2^15 = 32768)
+// 16-bit fixed point coefficients (scaled by 2^15 - 1 = 32767)
 const int16_t h_geg_fixed[GEG_N] PROGMEM = {{
     {", ".join(str(val) for val in h0_fixed)}
 }};
@@ -207,35 +222,25 @@ const int16_t g_geg_fixed[GEG_N] PROGMEM = {{
         f.write(header_content)
     print(f"Successfully generated Arduino coefficients header at: {args.output_header}")
 
-    # 5. Compute Frequency Responses & Reconstruction Quality using fast np.fft.rfft
-    n_fft = 2048
-    H0_z = np.fft.rfft(h0, n_fft * 2)
-    H1_z = np.fft.rfft(h1, n_fft * 2)
+    # 5. Mathematically Rigorous Complex FFT on a [0, 2pi) Grid
+    K = 4096
+    H0 = np.fft.fft(h0, K)
+    H1 = np.fft.fft(h1, K)
 
-    # Slice to first n_fft points
-    H0_z = H0_z[:n_fft]
-    H1_z = H1_z[:n_fft]
+    # Shift by pi corresponds precisely to shifting by K // 2 bins
+    H0_shift = np.roll(H0, K // 2)
+    H1_shift = np.roll(H1, K // 2)
 
-    mag_h0 = np.abs(H0_z)
-    mag_h1 = np.abs(H1_z)
-    f_normalized = np.linspace(0, 0.5, n_fft)
+    # QMF Metrics (Power Complementarity & True Alias Distortion)
+    power_complementarity = np.abs(H0)**2 + np.abs(H1)**2
+    # Alias Transfer Function: A(z) = 0.5 * [H0(z)H0(-z) + H1(z)H1(-z)]
+    aliasing_func = 0.5 * np.abs(H0 * H0_shift + H1 * H1_shift)
 
-    # Power complementarity
-    power_complementarity = (mag_h0**2 + mag_h1**2)
-    pow_db = 10 * np.log10(power_complementarity + 1e-15)
-
-    # Aliasing Function: A(w) = H0(w)H0(w + pi) + H1(w)H1(w + pi)
-    # Note that in frequency domain, H(w + pi) corresponds to the second half of the spectrum.
-    # Specifically, H0_z_full has 2*n_fft bins representing [0, pi] and [pi, 2*pi].
-    H0_full = np.fft.rfft(h0, n_fft * 4)[:2*n_fft]
-    H1_full = np.fft.rfft(h1, n_fft * 4)[:2*n_fft]
-
-    # H(w + pi) matches circular shift by n_fft points in a 2*n_fft grid
-    H0_shifted = np.roll(H0_full, n_fft)
-    H1_shifted = np.roll(H1_full, n_fft)
-
-    aliasing_func = np.abs(H0_full * H0_shifted + H1_full * H1_shifted)
-    aliasing_db = 20 * np.log10(aliasing_func + 1e-15)[:n_fft]
+    # Slice to nonnegative frequencies (first half, [0, pi])
+    half_K = K // 2
+    f_normalized = np.linspace(0, 0.5, half_K)
+    pow_db = 10 * np.log10(power_complementarity[:half_K] + 1e-15)
+    aliasing_db = 20 * np.log10(aliasing_func[:half_K] + 1e-15)
 
     # 6. Generate Plot with comprehensive DSP verification subplots
     plt.figure(figsize=(16, 12))
@@ -253,8 +258,8 @@ const int16_t g_geg_fixed[GEG_N] PROGMEM = {{
 
     # Plot 2: Lowpass & Highpass Responses (dB)
     plt.subplot(2, 2, 2)
-    plt.plot(f_normalized, 20 * np.log10(mag_h0 + 1e-12), 'b-', label='H0 (Lowpass)', linewidth=2)
-    plt.plot(f_normalized, 20 * np.log10(mag_h1 + 1e-12), 'r-', label='H1 (Highpass)', linewidth=2)
+    plt.plot(f_normalized, 20 * np.log10(np.abs(H0[:half_K]) + 1e-12), 'b-', label='H0 (Lowpass)', linewidth=2)
+    plt.plot(f_normalized, 20 * np.log10(np.abs(H1[:half_K]) + 1e-12), 'r-', label='H1 (Highpass)', linewidth=2)
     plt.axvline(args.cutoff, color='g', linestyle=':', label=f'Cutoff = {args.cutoff}')
     plt.title(f"Frequency Response of Designed Filters (N={args.N})")
     plt.xlabel("Normalized Frequency (Cycles/Sample)")
@@ -263,12 +268,12 @@ const int16_t g_geg_fixed[GEG_N] PROGMEM = {{
     plt.grid(True)
     plt.legend()
 
-    # Plot 3: Power Complementarity & Aliasing Distortion
+    # Plot 3: Power Complementarity & Aliasing Distortion (Approximate QMF Metrics)
     plt.subplot(2, 2, 3)
     plt.plot(f_normalized, pow_db, 'g-', label='Power Complementarity $|H_0|^2 + |H_1|^2$', linewidth=2)
-    plt.plot(f_normalized, aliasing_db, 'm--', label='Alias Transfer function', linewidth=1.5)
+    plt.plot(f_normalized, aliasing_db, 'm--', label='Alias Transfer Function $A(e^{j\\omega})$', linewidth=1.5)
     plt.axhline(0, color='r', linestyle='--', alpha=0.5)
-    plt.title("QMF Perfect Reconstruction Conditions")
+    plt.title("Approximate QMF Metrics")
     plt.xlabel("Normalized Frequency")
     plt.ylabel("Magnitude (dB)")
     plt.ylim(-60, 10)
